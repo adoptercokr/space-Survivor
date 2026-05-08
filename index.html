@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Emoji Survivor: Code Rush (PRO)</title>
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #050505;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+            color: #00ff00;
+        }
+        canvas { display: block; }
+        #ui-layer {
+            position: absolute; top: 20px; left: 20px; right: 20px;
+            pointer-events: none;
+            display: flex; justify-content: space-between;
+            z-index: 10;
+        }
+        .stats { font-size: 1.2rem; text-shadow: 0 0 10px #00ff00; }
+        #xp-bar-container {
+            position: absolute; bottom: 0; left: 0; width: 100%; height: 8px;
+            background: #111; z-index: 20;
+        }
+        #xp-bar {
+            width: 0%; height: 100%;
+            background: linear-gradient(90deg, #00ff00, #00ffff);
+            box-shadow: 0 0 15px #00ff00;
+            transition: width 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        #overlay, #start-screen {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            z-index: 100; text-align: center;
+        }
+        #overlay { display: none; }
+        h1 { font-size: 4rem; margin: 0; color: #ff0000; text-shadow: 0 0 20px #ff0000; }
+        .score-info { font-size: 1.5rem; margin: 10px 0; color: #fff; }
+        button {
+            padding: 15px 40px; font-size: 1.5rem;
+            background: #00ff00; color: #000; border: none;
+            cursor: pointer; margin-top: 30px;
+            font-family: inherit; font-weight: bold;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover { transform: scale(1.1); box-shadow: 0 0 20px #00ff00; }
+        #flash {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: white; opacity: 0; pointer-events: none; z-index: 50;
+        }
+    </style>
+</head>
+<body>
+    <div id="flash"></div>
+    <div id="ui-layer">
+        <div>
+            <div class="stats" id="score">SCORE: 0</div>
+            <div class="stats" id="best">BEST: 0</div>
+            <div class="stats" id="level">LV. 1</div>
+        </div>
+        <div class="stats" id="time">TIME: 0s</div>
+    </div>
+    <div id="xp-bar-container">
+        <div id="xp-bar"></div>
+    </div>
+    <div id="start-screen">
+        <h1 style="color: #00ff00; text-shadow: 0 0 20px #00ff00;">SPACE SURVIVOR</h1>
+        <div class="score-info">Survive as long as you can!</div>
+        <button onclick="startGame()">START GAME</button>
+    </div>
+    <div id="overlay">
+        <h1 id="status-text">CRITICAL ERROR</h1>
+        <div class="score-info" id="final-score">SCORE: 0</div>
+        <div class="score-info" id="final-best" style="color: #00ffff;">BEST: 0</div>
+        <button onclick="restart()">REBOOT SYSTEM</button>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const bestElement = document.getElementById('best');
+        const levelElement = document.getElementById('level');
+        const timeElement = document.getElementById('time');
+        const xpBar = document.getElementById('xp-bar');
+        const overlay = document.getElementById('overlay');
+        const startScreen = document.getElementById('start-screen');
+        const finalScore = document.getElementById('final-score');
+        const finalBest = document.getElementById('final-best');
+        const flashDiv = document.getElementById('flash');
+
+        // Audio Setup
+        const bgMusic = new Audio('space-bg.mp3');
+        bgMusic.loop = false; // Custom loop logic
+        bgMusic.volume = 0.1;
+
+        // Seamless loop handling
+        bgMusic.addEventListener('timeupdate', function() {
+            // Reset to beginning slightly before the very end to prevent a gap
+            if (this.currentTime >= this.duration - 0.25) {
+                this.currentTime = 0;
+                this.play().catch(e => {});
+            }
+        });
+
+        let isBgmPlaying = false;
+        function playBgm() {
+            if (!isBgmPlaying) {
+                const p = bgMusic.play();
+                if (p !== undefined) {
+                    p.then(() => { isBgmPlaying = true; })
+                     .catch(err => { isBgmPlaying = false; });
+                } else {
+                    isBgmPlaying = true;
+                }
+            }
+        }
+
+        class AudioPool {
+            constructor(src, size, vol) {
+                this.pool = [];
+                this.index = 0;
+                for (let i = 0; i < size; i++) {
+                    const audio = new Audio(src);
+                    audio.volume = vol;
+                    this.pool.push(audio);
+                }
+            }
+            play() {
+                const audio = this.pool[this.index];
+                audio.currentTime = 0;
+                audio.play().catch(e => {});
+                this.index = (this.index + 1) % this.pool.length;
+            }
+        }
+
+        const sfxShoot = new AudioPool('pang.mp3', 15, 0.6);
+        const sfxItem = new AudioPool('byung.mp3', 10, 0.8);
+
+        let width, height;
+        let score = 0;
+        let bestScore = localStorage.getItem('emojiBest') || 0;
+        let level = 1;
+        let xp = 0;
+        let xpToNextLevel = 100;
+        let gameActive = false;
+        let startTime = Date.now();
+        bestElement.innerText = `BEST: ${bestScore}`;
+
+        function startGame() {
+            startScreen.style.display = 'none';
+            gameActive = true;
+            startTime = Date.now();
+            playBgm();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Game Objects
+        const player = {
+            x: 0, y: 0, radius: 20, emoji: '🚀',
+            targetX: 0, targetY: 0, speed: 0.15,
+            attackSpeed: 1000, lastAttackTime: 0,
+            angle: 0
+        };
+
+        const enemies = [];
+        const projectiles = [];
+        const gems = [];
+        const items = [];
+        const particles = [];
+        let enemySpawnInterval = 1000;
+        let lastEnemySpawnTime = 0;
+        let shieldActive = false;
+        let shieldEndTime = 0;
+        let rapidActive = false;
+        let rapidEndTime = 0;
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            if (gameActive) {
+                player.x = player.targetX = width / 2;
+                player.y = player.targetY = height / 2;
+            }
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        window.addEventListener('mousemove', (e) => { 
+            if (gameActive) { player.targetX = e.clientX; player.targetY = e.clientY; } 
+        });
+        window.addEventListener('touchmove', (e) => {
+            if (!gameActive) return;
+            e.preventDefault();
+            player.targetX = e.touches[0].clientX;
+            player.targetY = e.touches[0].clientY;
+        }, { passive: false });
+        window.addEventListener('mousedown', playBgm);
+        window.addEventListener('touchstart', playBgm, { passive: true });
+        window.addEventListener('keydown', playBgm);
+        document.body.addEventListener('click', playBgm);
+
+        class Enemy {
+            constructor(isBoss = false) {
+                const side = Math.floor(Math.random() * 4);
+                if (side === 0) { this.x = Math.random() * width; this.y = -100; }
+                else if (side === 1) { this.x = width + 100; this.y = Math.random() * height; }
+                else if (side === 2) { this.x = Math.random() * width; this.y = height + 100; }
+                else { this.x = -100; this.y = Math.random() * height; }
+                
+                this.isBoss = isBoss;
+                this.radius = isBoss ? 60 : 15;
+                this.speed = (isBoss ? 0.5 : 1.2) + Math.random() * 1.5 + (level * 0.1);
+                this.emoji = isBoss ? '💀' : ['👾', '🕷️', '🐍', '🦂'][Math.floor(Math.random() * 4)];
+                this.hp = isBoss ? 20 + (level * 5) : Math.ceil(level / 3);
+            }
+            update() {
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                this.x += (dx / dist) * this.speed;
+                this.y += (dy / dist) * this.speed;
+            }
+            draw() {
+                ctx.font = `${this.radius * 2}px serif`;
+                ctx.fillText(this.emoji, this.x, this.y);
+                if (this.isBoss) {
+                     ctx.fillStyle = "#ff0000";
+                     ctx.fillRect(this.x - 50, this.y - 70, 100, 5);
+                     ctx.fillStyle = "#00ff00";
+                     ctx.fillRect(this.x - 50, this.y - 70, (this.hp / (20 + (level * 5))) * 100, 5);
+                }
+            }
+        }
+
+        class Projectile {
+            constructor(tx, ty) {
+                this.x = player.x; this.y = player.y;
+                this.speed = 10;
+                const dx = tx - this.x; const dy = ty - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                this.vx = (dx / dist) * this.speed; this.vy = (dy / dist) * this.speed;
+                this.radius = 12;
+                this.angle = Math.atan2(dy, dx);
+            }
+            update() { this.x += this.vx; this.y += this.vy; }
+            draw() { 
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle + Math.PI / 4);
+                ctx.font = "24px serif"; 
+                ctx.fillText("🚀", 0, 0); 
+                ctx.restore();
+            }
+        }
+
+        class Gem {
+            constructor(x, y, isBig = false) {
+                this.x = x; this.y = y; this.radius = isBig ? 20 : 10;
+                this.isBig = isBig;
+            }
+            draw() {
+                ctx.font = `${this.isBig ? 30 : 15}px serif`;
+                ctx.fillText(this.isBig ? "🌈" : "💎", this.x, this.y);
+            }
+        }
+
+        class Item {
+            constructor(x, y, type) {
+                this.x = x; this.y = y; this.radius = 15;
+                this.type = type;
+            }
+            draw() {
+                ctx.font = "20px serif";
+                ctx.fillText(this.type === 'shield' ? "🛡️" : "⚡", this.x, this.y);
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 12;
+                this.vy = (Math.random() - 0.5) * 12;
+                this.alpha = 1; this.color = color;
+            }
+            update() { this.x += this.vx; this.y += this.vy; this.alpha -= 0.03; }
+            draw() { ctx.globalAlpha = this.alpha; ctx.fillStyle = this.color; ctx.fillRect(this.x, this.y, 3, 3); ctx.globalAlpha = 1; }
+        }
+
+        function flash() {
+            flashDiv.style.transition = 'none'; flashDiv.style.opacity = '0.3';
+            setTimeout(() => { flashDiv.style.transition = 'opacity 0.2s'; flashDiv.style.opacity = '0'; }, 30);
+        }
+
+        function createExplosion(x, y, color, count = 10) {
+            for (let i = 0; i < count; i++) particles.push(new Particle(x, y, color));
+            flash();
+        }
+
+        function spawnEnemy(timestamp) {
+            if (timestamp - lastEnemySpawnTime > enemySpawnInterval) {
+                const isBoss = score > 0 && score % 1000 === 0 && !enemies.some(e => e.isBoss);
+                enemies.push(new Enemy(isBoss));
+                lastEnemySpawnTime = timestamp;
+                enemySpawnInterval = Math.max(300, 1000 - (level * 50));
+            }
+        }
+
+        function autoAttack(timestamp) {
+            const currentCooldown = rapidActive ? 100 : player.attackSpeed;
+            if (timestamp - player.lastAttackTime > currentCooldown && enemies.length > 0) {
+                let closest = null; let minDist = Infinity;
+                enemies.forEach(e => {
+                    const d = Math.sqrt((player.x - e.x)**2 + (player.y - e.y)**2);
+                    if (d < minDist) { minDist = d; closest = e; }
+                });
+                if (closest) { 
+                    projectiles.push(new Projectile(closest.x, closest.y)); 
+                    player.lastAttackTime = timestamp; 
+                    sfxShoot.play();
+                }
+            }
+        }
+
+        function updateXp(amount) {
+            xp += amount;
+            if (xp >= xpToNextLevel) {
+                xp = 0; level++;
+                xpToNextLevel = Math.floor(xpToNextLevel * 1.3);
+                player.attackSpeed = Math.max(100, player.attackSpeed - 80);
+                levelElement.innerText = `LV. ${level}`;
+                createExplosion(player.x, player.y, "#00ffff", 50);
+            }
+            xpBar.style.width = `${(xp / xpToNextLevel) * 100}%`;
+        }
+
+        function restart() {
+            score = 0; level = 1; xp = 0; xpToNextLevel = 100;
+            enemies.length = 0; projectiles.length = 0; gems.length = 0; particles.length = 0; items.length = 0;
+            shieldActive = false; rapidActive = false;
+            gameActive = true; overlay.style.display = 'none';
+            player.attackSpeed = 1000;
+            startTime = Date.now();
+            scoreElement.innerText = `SCORE: 0`;
+            levelElement.innerText = `LV. 1`;
+            resize();
+            playBgm();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function update(timestamp) {
+            if (!gameActive) return;
+
+            const dx = player.targetX - player.x;
+            const dy = player.targetY - player.y;
+            if (Math.sqrt(dx*dx + dy*dy) > 2) {
+                player.angle = Math.atan2(dy, dx);
+            }
+            player.x += dx * player.speed;
+            player.y += dy * player.speed;
+
+            spawnEnemy(timestamp);
+            autoAttack(timestamp);
+
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            timeElement.innerText = `TIME: ${elapsed}s`;
+
+            projectiles.forEach((p, pi) => {
+                p.update();
+                if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) projectiles.splice(pi, 1);
+                enemies.forEach((e, ei) => {
+                    const dist = Math.sqrt((p.x - e.x)**2 + (p.y - e.y)**2);
+                    if (dist < p.radius + e.radius) {
+                        e.hp--; projectiles.splice(pi, 1);
+                        createExplosion(e.x, e.y, e.isBoss ? "#ff0000" : "#00ff00");
+                        if (e.hp <= 0) {
+                            gems.push(new Gem(e.x, e.y, e.isBoss));
+                            if (Math.random() < 0.1 || e.isBoss) {
+                                items.push(new Item(e.x, e.y, Math.random() < 0.5 ? 'shield' : 'rapid'));
+                            }
+                            enemies.splice(ei, 1);
+                            score += e.isBoss ? 500 : 10;
+                            scoreElement.innerText = `SCORE: ${score}`;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestElement.innerText = `BEST: ${bestScore}`;
+                                localStorage.setItem('emojiBest', bestScore);
+                            }
+                        }
+                    }
+                });
+            });
+
+            enemies.forEach((e, ei) => {
+                e.update();
+                const dist = Math.sqrt((player.x - e.x)**2 + (player.y - e.y)**2);
+                if (dist < player.radius + e.radius - 5) {
+                    if (shieldActive) {
+                        e.hp = 0;
+                        createExplosion(e.x, e.y, "#00ffff");
+                        enemies.splice(ei, 1);
+                        sfxShoot.play();
+                    } else {
+                        gameActive = false;
+                        finalScore.innerText = `TOTAL SCORE: ${score}`;
+                        finalBest.innerText = `BEST RECORD: ${bestScore}`;
+                        overlay.style.display = 'flex';
+                        bgMusic.pause();
+                        isBgmPlaying = false;
+                    }
+                }
+            });
+
+            gems.forEach((g, gi) => {
+                const dist = Math.sqrt((player.x - g.x)**2 + (player.y - g.y)**2);
+                if (dist < 200) { g.x += (player.x - g.x) * 0.15; g.y += (player.y - g.y) * 0.15; }
+                if (dist < player.radius + g.radius) {
+                    gems.splice(gi, 1);
+                    updateXp(g.isBig ? 100 : 25);
+                    sfxItem.play();
+                }
+            });
+
+            items.forEach((item, ii) => {
+                const dist = Math.sqrt((player.x - item.x)**2 + (player.y - item.y)**2);
+                if (dist < 200) { item.x += (player.x - item.x) * 0.15; item.y += (player.y - item.y) * 0.15; }
+                if (dist < player.radius + item.radius) {
+                    items.splice(ii, 1);
+                    if (item.type === 'shield') {
+                        shieldActive = true;
+                        shieldEndTime = timestamp + 5000;
+                    } else {
+                        rapidActive = true;
+                        rapidEndTime = timestamp + 5000;
+                    }
+                    sfxItem.play();
+                }
+            });
+            
+            if (shieldActive && timestamp > shieldEndTime) shieldActive = false;
+            if (rapidActive && timestamp > rapidEndTime) rapidActive = false;
+
+            particles.forEach((p, i) => { p.update(); if (p.alpha <= 0) particles.splice(i, 1); });
+        }
+
+        function draw() {
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.4)';
+            ctx.fillRect(0, 0, width, height);
+            
+            ctx.strokeStyle = '#111'; ctx.lineWidth = 1;
+            for (let x = 0; x < width; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); }
+            for (let y = 0; y < height; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            gems.forEach(g => g.draw());
+            items.forEach(i => i.draw());
+            projectiles.forEach(p => p.draw());
+            enemies.forEach(e => e.draw());
+            particles.forEach(p => p.draw());
+
+            // Player Glow
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.rotate(player.angle + Math.PI / 4);
+            
+            if (shieldActive) {
+                ctx.beginPath();
+                ctx.arc(0, 0, player.radius * 2, 0, Math.PI * 2);
+                ctx.fillStyle = "rgba(0, 255, 255, 0.3)";
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = "rgba(0, 255, 255, 0.8)";
+                ctx.stroke();
+            }
+
+            ctx.shadowBlur = 15; ctx.shadowColor = rapidActive ? '#ff0000' : '#00ff00';
+            ctx.font = `${player.radius * 2.5}px serif`;
+            ctx.fillText(player.emoji, 0, 0);
+            ctx.shadowBlur = 0;
+            ctx.restore();
+        }
+
+        function gameLoop(timestamp) {
+            update(timestamp);
+            draw();
+            if (gameActive) requestAnimationFrame(gameLoop);
+        }
+        resize();
+        draw();
+    </script>
+</body>
+</html>
