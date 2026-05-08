@@ -173,6 +173,15 @@
         const gems = [];
         const items = [];
         const particles = [];
+        const stars = Array.from({ length: 200 }, () => {
+            const zVal = Math.random();
+            return {
+                x: Math.random() * window.innerWidth,
+                y: Math.random() * window.innerHeight,
+                z: zVal,
+                size: zVal * 2.0 + 0.5 // Closer stars (higher z) are larger
+            };
+        });
         let enemySpawnInterval = 1000;
         let lastEnemySpawnTime = 0;
         let shieldActive = false;
@@ -364,6 +373,16 @@
             player.x += dx * player.speed;
             player.y += dy * player.speed;
 
+            // Update stars for parallax and constant space flight
+            stars.forEach(s => {
+                s.x -= dx * player.speed * s.z * 0.5;
+                s.y -= dy * player.speed * s.z * 0.5 - (s.z * 1.5);
+                if (s.x < 0) s.x = width;
+                if (s.x > width) s.x = 0;
+                if (s.y < 0) s.y = height;
+                if (s.y > height) s.y = 0;
+            });
+
             spawnEnemy(timestamp);
             autoAttack(timestamp);
 
@@ -452,9 +471,16 @@
             ctx.fillStyle = 'rgba(5, 5, 5, 0.4)';
             ctx.fillRect(0, 0, width, height);
             
-            ctx.strokeStyle = '#111'; ctx.lineWidth = 1;
-            for (let x = 0; x < width; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); }
-            for (let y = 0; y < height; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+            // Draw space stars with perspective
+            ctx.fillStyle = '#ffffff';
+            stars.forEach(s => {
+                // Base brightness depends on distance (z), plus a small twinkle
+                ctx.globalAlpha = (s.z * 0.4) + 0.1 + (Math.random() * 0.2);
+                ctx.beginPath();
+                ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
 
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             gems.forEach(g => g.draw());
