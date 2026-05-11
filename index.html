@@ -110,6 +110,7 @@
 
         let isBgmPlaying = false;
         function playBgm() {
+            sounds.init(); // Initialize Web Audio Context on user interaction
             if (!isBgmPlaying) {
                 const p = bgMusic.play();
                 if (p !== undefined) {
@@ -121,26 +122,54 @@
             }
         }
 
-        class AudioPool {
-            constructor(src, size, vol) {
-                this.pool = [];
-                this.index = 0;
-                for (let i = 0; i < size; i++) {
-                    const audio = new Audio(src);
-                    audio.volume = vol;
-                    this.pool.push(audio);
+        class SoundManager {
+            constructor() {
+                this.ctx = null;
+                this.buffers = {};
+                this.urls = {
+                    shoot: 'pang.mp3',
+                    item: 'byung.mp3'
+                };
+            }
+            init() {
+                if (this.ctx) return;
+                try {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    for (const [name, url] of Object.entries(this.urls)) {
+                        this.load(name, url);
+                    }
+                } catch (e) {
+                    console.error("Web Audio API not supported", e);
                 }
             }
-            play() {
-                const audio = this.pool[this.index];
-                audio.currentTime = 0;
-                audio.play().catch(e => {});
-                this.index = (this.index + 1) % this.pool.length;
+            load(name, src) {
+                fetch(src)
+                    .then(res => res.arrayBuffer())
+                    .then(bytes => this.ctx.decodeAudioData(bytes))
+                    .then(buffer => { this.buffers[name] = buffer; })
+                    .catch(e => console.error("Error decoding audio buffer:", e));
+            }
+            play(name, volume = 0.5) {
+                if (!this.ctx) this.init();
+                if (!this.ctx || !this.buffers[name]) return;
+                try {
+                    if (this.ctx.state === 'suspended') {
+                        this.ctx.resume();
+                    }
+                    const source = this.ctx.createBufferSource();
+                    source.buffer = this.buffers[name];
+                    const gainNode = this.ctx.createGain();
+                    gainNode.gain.value = volume;
+                    source.connect(gainNode);
+                    gainNode.connect(this.ctx.destination);
+                    source.start(0);
+                } catch (e) {
+                    console.error("Error playing sound via Web Audio API:", e);
+                }
             }
         }
 
-        const sfxShoot = new AudioPool('pang.mp3', 15, 0.6);
-        const sfxItem = new AudioPool('byung.mp3', 10, 0.8);
+        const sounds = new SoundManager();
 
         let width, height;
         let score = 0;
@@ -331,7 +360,7 @@
                 if (closest) { 
                     projectiles.push(new Projectile(closest.x, closest.y)); 
                     player.lastAttackTime = timestamp; 
-                    sfxShoot.play();
+                    sounds.play('shoot', 0.35);
                 }
             }
         }
@@ -389,14 +418,27 @@
             const elapsed = Math.floor((Date.now() - startTime) / 1000);
             timeElement.innerText = `TIME: ${elapsed}s`;
 
-            projectiles.forEach((p, pi) => {
+            // Backward loop for projectiles (perfect index handling, no skipped frames or double splices)
+            for (let pi = projectiles.length - 1; pi >= 0; pi--) {
+                const p = projectiles[pi];
                 p.update();
-                if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) projectiles.splice(pi, 1);
-                enemies.forEach((e, ei) => {
+                
+                // Out of bounds check
+                if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) {
+                    projectiles.splice(pi, 1);
+                    continue;
+                }
+                
+                let projectileRemoved = false;
+                // Backward loop for enemies to handle collisions safely
+                for (let ei = enemies.length - 1; ei >= 0; ei--) {
+                    const e = enemies[ei];
                     const dist = Math.sqrt((p.x - e.x)**2 + (p.y - e.y)**2);
                     if (dist < p.radius + e.radius) {
-                        e.hp--; projectiles.splice(pi, 1);
+                        e.hp--;
+                        projectileRemoved = true;
                         createExplosion(e.x, e.y, e.isBoss ? "#ff0000" : "#00ff00");
+                        
                         if (e.hp <= 0) {
                             gems.push(new Gem(e.x, e.y, e.isBoss));
                             if (Math.random() < 0.1 || e.isBoss) {
@@ -411,19 +453,27 @@
                                 localStorage.setItem('emojiBest', bestScore);
                             }
                         }
+                        break; // Stop checking other enemies for this projectile
                     }
-                });
-            });
+                }
+                
+                if (projectileRemoved) {
+                    projectiles.splice(pi, 1);
+                }
+            }
 
-            enemies.forEach((e, ei) => {
+            // Backward loop for enemies movement & player collision
+            for (let ei = enemies.length - 1; ei >= 0; ei--) {
+                const e = enemies[ei];
                 e.update();
+                
                 const dist = Math.sqrt((player.x - e.x)**2 + (player.y - e.y)**2);
                 if (dist < player.radius + e.radius - 5) {
                     if (shieldActive) {
                         e.hp = 0;
                         createExplosion(e.x, e.y, "#00ffff");
                         enemies.splice(ei, 1);
-                        sfxShoot.play();
+                        sounds.play('shoot', 0.3);
                     } else {
                         gameActive = false;
                         finalScore.innerText = `TOTAL SCORE: ${score}`;
@@ -431,23 +481,34 @@
                         overlay.style.display = 'flex';
                         bgMusic.pause();
                         isBgmPlaying = false;
+                        break; // Stop processing frame if player died
                     }
                 }
-            });
+            }
 
-            gems.forEach((g, gi) => {
+            // Backward loop for gems attraction & collection
+            for (let gi = gems.length - 1; gi >= 0; gi--) {
+                const g = gems[gi];
                 const dist = Math.sqrt((player.x - g.x)**2 + (player.y - g.y)**2);
-                if (dist < 200) { g.x += (player.x - g.x) * 0.15; g.y += (player.y - g.y) * 0.15; }
+                if (dist < 200) { 
+                    g.x += (player.x - g.x) * 0.15; 
+                    g.y += (player.y - g.y) * 0.15; 
+                }
                 if (dist < player.radius + g.radius) {
                     gems.splice(gi, 1);
                     updateXp(g.isBig ? 100 : 25);
-                    sfxItem.play();
+                    sounds.play('item', 0.4);
                 }
-            });
+            }
 
-            items.forEach((item, ii) => {
+            // Backward loop for items attraction & collection
+            for (let ii = items.length - 1; ii >= 0; ii--) {
+                const item = items[ii];
                 const dist = Math.sqrt((player.x - item.x)**2 + (player.y - item.y)**2);
-                if (dist < 200) { item.x += (player.x - item.x) * 0.15; item.y += (player.y - item.y) * 0.15; }
+                if (dist < 200) { 
+                    item.x += (player.x - item.x) * 0.15; 
+                    item.y += (player.y - item.y) * 0.15; 
+                }
                 if (dist < player.radius + item.radius) {
                     items.splice(ii, 1);
                     if (item.type === 'shield') {
@@ -457,28 +518,32 @@
                         rapidActive = true;
                         rapidEndTime = timestamp + 5000;
                     }
-                    sfxItem.play();
+                    sounds.play('item', 0.4);
                 }
-            });
+            }
             
             if (shieldActive && timestamp > shieldEndTime) shieldActive = false;
             if (rapidActive && timestamp > rapidEndTime) rapidActive = false;
 
-            particles.forEach((p, i) => { p.update(); if (p.alpha <= 0) particles.splice(i, 1); });
+            // Backward loop for particles update & removal
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.update();
+                if (p.alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
         }
 
         function draw() {
             ctx.fillStyle = 'rgba(5, 5, 5, 0.4)';
             ctx.fillRect(0, 0, width, height);
             
-            // Draw space stars with perspective
+            // Draw space stars with perspective (highly optimized square stars)
             ctx.fillStyle = '#ffffff';
             stars.forEach(s => {
-                // Base brightness depends on distance (z), plus a small twinkle
-                ctx.globalAlpha = (s.z * 0.4) + 0.1 + (Math.random() * 0.2);
-                ctx.beginPath();
-                ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
-                ctx.fill();
+                ctx.globalAlpha = (s.z * 0.4) + 0.1;
+                ctx.fillRect(s.x, s.y, s.size, s.size);
             });
             ctx.globalAlpha = 1;
 
