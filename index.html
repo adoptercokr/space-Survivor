@@ -4,11 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Emoji Survivor: Code Rush (PRO)</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
     <style>
         body {
             margin: 0; padding: 0; overflow: hidden;
             background-color: #050505;
-            font-family: 'Courier New', Courier, monospace;
+            font-family: 'Outfit', 'Segoe UI', sans-serif;
             user-select: none;
             color: #00ff00;
         }
@@ -19,7 +22,12 @@
             display: flex; justify-content: space-between;
             z-index: 10;
         }
-        .stats { font-size: 1.2rem; text-shadow: 0 0 10px #00ff00; }
+        .stats { 
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 700;
+            font-size: 1.2rem; 
+            text-shadow: 0 0 10px #00ff00; 
+        }
         #xp-bar-container {
             position: absolute; bottom: 0; left: 0; width: 100%; height: 8px;
             background: #111; z-index: 20;
@@ -32,22 +40,47 @@
         }
         #overlay, #start-screen {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0, 0, 0, 0.9);
+            background: rgba(5, 5, 10, 0.9);
+            backdrop-filter: blur(8px);
             display: flex; flex-direction: column;
             justify-content: center; align-items: center;
             z-index: 100; text-align: center;
         }
         #overlay { display: none; }
-        h1 { font-size: 4rem; margin: 0; color: #ff0000; text-shadow: 0 0 20px #ff0000; }
-        .score-info { font-size: 1.5rem; margin: 10px 0; color: #fff; }
-        button {
-            padding: 15px 40px; font-size: 1.5rem;
-            background: #00ff00; color: #000; border: none;
-            cursor: pointer; margin-top: 30px;
-            font-family: inherit; font-weight: bold;
-            transition: transform 0.2s, box-shadow 0.2s;
+        h1 { 
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 900;
+            font-size: 4rem; 
+            letter-spacing: 2px;
+            margin: 0; 
+            color: #ff3333; 
+            text-shadow: 0 0 25px rgba(255, 51, 51, 0.7); 
         }
-        button:hover { transform: scale(1.1); box-shadow: 0 0 20px #00ff00; }
+        .score-info { 
+            font-family: 'Outfit', sans-serif;
+            font-weight: 400;
+            font-size: 1.5rem; 
+            margin: 10px 0; 
+            color: #ccc; 
+        }
+        button {
+            padding: 15px 45px; 
+            font-size: 1.3rem;
+            background: linear-gradient(135deg, #00ff00, #00ff88); 
+            color: #000; 
+            border: none;
+            border-radius: 4px;
+            cursor: pointer; 
+            margin-top: 30px;
+            font-family: 'Orbitron', sans-serif; 
+            font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0, 255, 0, 0.3);
+            transition: all 0.2s ease;
+        }
+        button:hover { 
+            transform: translateY(-2px) scale(1.05); 
+            box-shadow: 0 8px 25px rgba(0, 255, 0, 0.6); 
+        }
         #flash {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
             background: white; opacity: 0; pointer-events: none; z-index: 50;
@@ -97,7 +130,7 @@
         // Audio Setup
         const bgMusic = new Audio('space-bg.mp3');
         bgMusic.loop = false; // Custom loop logic
-        bgMusic.volume = 0.1;
+        bgMusic.volume = 0.03; // 배경음악 볼륨을 0.1에서 0.03으로 줄여 편안한 감상을 돕습니다.
 
         // Seamless loop handling
         bgMusic.addEventListener('timeupdate', function() {
@@ -109,6 +142,8 @@
         });
 
         let isBgmPlaying = false;
+        let bgmWasPlayingBeforeHidden = false; // 화면 이탈 시 이전 재생 상태 저장용
+
         function playBgm() {
             sounds.init(); // Initialize Web Audio Context on user interaction
             if (!isBgmPlaying) {
@@ -122,49 +157,85 @@
             }
         }
 
+        // 모바일 대기 모드, 브라우저 탭 전환, 또는 화면 이탈 시 배경음악 일시정지 및 복구 처리
+        function handleVisibilityChange() {
+            if (document.hidden) {
+                if (isBgmPlaying) {
+                    bgmWasPlayingBeforeHidden = true;
+                    bgMusic.pause();
+                    isBgmPlaying = false;
+                }
+            } else {
+                if (gameActive && bgmWasPlayingBeforeHidden) {
+                    bgmWasPlayingBeforeHidden = false;
+                    bgMusic.play()
+                        .then(() => { isBgmPlaying = true; })
+                        .catch(err => {});
+                }
+            }
+        }
+
+        function handleBlur() {
+            if (isBgmPlaying) {
+                bgmWasPlayingBeforeHidden = true;
+                bgMusic.pause();
+                isBgmPlaying = false;
+            }
+        }
+
+        function handleFocus() {
+            if (gameActive && bgmWasPlayingBeforeHidden) {
+                bgmWasPlayingBeforeHidden = false;
+                bgMusic.play()
+                    .then(() => { isBgmPlaying = true; })
+                    .catch(err => {});
+            }
+        }
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('blur', handleBlur);
+        window.addEventListener('focus', handleFocus);
+
         class SoundManager {
             constructor() {
-                this.ctx = null;
-                this.buffers = {};
                 this.urls = {
                     shoot: 'pang.mp3',
                     item: 'byung.mp3'
                 };
-            }
-            init() {
-                if (this.ctx) return;
-                try {
-                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-                    for (const [name, url] of Object.entries(this.urls)) {
-                        this.load(name, url);
+                this.pool = {};
+                // Pre-create pools of standard Audio elements (completely bypasses local file:// fetch CORS blocks!)
+                for (const [name, url] of Object.entries(this.urls)) {
+                    this.pool[name] = [];
+                    for (let i = 0; i < 10; i++) { // Pool of 10 overlapping sound effects
+                        let audio = new Audio(url);
+                        audio.volume = 0.25;
+                        this.pool[name].push(audio);
                     }
-                } catch (e) {
-                    console.error("Web Audio API not supported", e);
                 }
             }
-            load(name, src) {
-                fetch(src)
-                    .then(res => res.arrayBuffer())
-                    .then(bytes => this.ctx.decodeAudioData(bytes))
-                    .then(buffer => { this.buffers[name] = buffer; })
-                    .catch(e => console.error("Error decoding audio buffer:", e));
+            init() {
+                // Preload and warm up all audio objects on user gesture
+                for (const arr of Object.values(this.pool)) {
+                    arr.forEach(audio => {
+                        try {
+                            audio.load();
+                        } catch(e) {}
+                    });
+                }
             }
-            play(name, volume = 0.5) {
-                if (!this.ctx) this.init();
-                if (!this.ctx || !this.buffers[name]) return;
-                try {
-                    if (this.ctx.state === 'suspended') {
-                        this.ctx.resume();
+            play(name, volume = 0.4) {
+                const arr = this.pool[name];
+                if (!arr) return;
+                // Grab an audio element that is currently paused, or recycle the oldest one!
+                let audio = arr.find(a => a.paused) || arr[Math.floor(Math.random() * arr.length)];
+                if (audio) {
+                    try {
+                        audio.volume = volume;
+                        audio.currentTime = 0;
+                        audio.play().catch(e => {});
+                    } catch (e) {
+                        console.error("Error playing standard Audio element:", e);
                     }
-                    const source = this.ctx.createBufferSource();
-                    source.buffer = this.buffers[name];
-                    const gainNode = this.ctx.createGain();
-                    gainNode.gain.value = volume;
-                    source.connect(gainNode);
-                    gainNode.connect(this.ctx.destination);
-                    source.start(0);
-                } catch (e) {
-                    console.error("Error playing sound via Web Audio API:", e);
                 }
             }
         }
